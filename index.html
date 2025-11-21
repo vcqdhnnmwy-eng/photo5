@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AR 拍照 + 自由操作模型</title>
+<style>
+body{margin:0;font-family:-apple-system,system-ui;background:#0a0f18;color:#fff;display:flex;flex-direction:column;align-items:center;padding:10px;min-height:100vh;}
+#ui,#devUI{width:100%;max-width:600px;margin:10px auto;text-align:center;}
+button,input{padding:10px 14px;margin:6px;border-radius:8px;border:none;font-size:16px;}
+#log,#devLog{white-space:pre-wrap;background:#111;padding:8px;border-radius:8px;margin-top:8px;font-size:14px;max-height:120px;overflow:auto;}
+canvas{position:absolute;top:0;left:0;z-index:0;}
+video{position:absolute;top:0;left:0;z-index:-1;width:100%;height:100%;object-fit:cover;}
+</style>
+</head>
+<body>
+
+<div id="ui">
+  <input type="text" id="redeemCode" placeholder="输入兑换码解锁模型">
+  <button id="redeemBtn">兑换模型</button>
+  <button id="captureBtn">📸 拍照保存</button>
+  <div id="log">日志信息：</div>
+</div>
+
+<div id="devUI" style="display:none;">
+  <h3>开发者模式</h3>
+  <input type="text" id="devModelURL" placeholder="模型 URL (GLTF/GLB)">
+  <input type="text" id="devCode" placeholder="兑换码">
+  <input type="text" id="devName" placeholder="模型名称">
+  <button id="devAddBtn">添加模型</button>
+  <div id="devLog">开发者日志：</div>
+</div>
+
+<video id="video" autoplay playsinline muted></video>
+<canvas id="canvas"></canvas>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.module.js';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.155.0/examples/jsm/loaders/GLTFLoader.js';
+import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.155.0/examples/jsm/controls/OrbitControls.js';
+
+const logEl = document.getElementById('log');
+const log = msg => { logEl.textContent += '\n' + msg; logEl.scrollTop = logEl.scrollHeight; };
+const devUI = document.getElementById('devUI');
+const devLogEl = document.getElementById('devLog');
+const devLog = msg => { devLogEl.textContent += '\n' + msg; devLogEl.scrollTop = devLogEl.scrollHeight; };
+
+// 开发者模式检测
+const urlParams = new URLSearchParams(location.search);
+const isDev = urlParams.get('dev') === '1';
+if(isDev){ devUI.style.display='block'; document.getElementById('ui').style.display='none'; }
+
+// Three.js 初始化
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const renderer = new THREE.WebGLRenderer({canvas:canvas,alpha:true,antialias:true});
+renderer.setSize(window.innerWidth,window.innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70,window.innerWidth/window.innerHeight,0.01,1000);
+camera.position.set(0,0,2);
+const light = new THREE.HemisphereLight(0xffffff,0x444444,1);
+scene.add(light);
+
+const loader = new GLTFLoader();
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.05;
+controls.enablePan = true;
+controls.enableZoom = true;
+
+// 摄像头
+async function startCamera(){
+    try{
+        const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+        video.srcObject = stream;
+        log('✅ 摄像头已启动');
+    }catch(e){ log('❌ 摄像头启动失败：'+e.message); }
+}
+startCamera();
+
+// 模型库
+let modelLibrary = [
+  { code:'ABC123', url:'https://threejs.org/examples/models/gltf/DamagedHelmet/glTF/DamagedHelmet.gltf', name:'Helmet' },
+  { code:'XYZ789', url:'https://threejs.org/examples/models/gltf/Flamingo.glb', name:'Flamingo' }
+];
+
+// 已解锁模型
+let unlockedModels = JSON.parse(localStorage.getItem('unlockedModels')||'[]');
+let loadedModels = [];
+
+// 加载模型函数
+function loadModel(url){
+    loader.load(url,gltf=>{
+        const model = gltf.scene;
+        model.position.set(0,-0.5,0);
+        model.scale.set(0.5,0.5,0.5);
+        scene.add(model);
+        loadedModels.push(model);
+        log('✅ 模型加载完成：'+url);
+    },undefined,e=>log('❌ 模型加载失败：'+e.message));
+}
+unlockedModels.forEach(loadModel);
+
+// 用户兑换码解锁模型
+document.getElementById('redeemBtn').onclick = ()=>{
+    const code = document.getElementById('redeemCode').value.trim();
+    const target = modelLibrary.find(m=>m.code===code);
+    if(target){
+        if(!unlockedModels.includes(target.url)){
+            unlockedModels.push(target.url);
+            localStorage.setItem('unlockedModels',JSON.stringify(unlockedModels));
+            loadModel(target.url);
+            log('🎉 兑换成功，模型已解锁');
+        } else log('⚠️ 模型已在库中');
+    } else log('❌ 兑换码无效');
+};
+
+// 拍照
+document.getElementById('captureBtn').onclick = ()=>{
+    const tempCanvas = document.createElement('canvas');
+    tempCanvas.width = video.videoWidth || window.innerWidth;
+    tempCanvas.height = video.videoHeight || window.innerHeight;
+    const ctx = tempCanvas.getContext('2d');
+    ctx.drawImage(video,0,0,tempCanvas.width,tempCanvas.height);
+    ctx.drawImage(canvas,0,0,tempCanvas.width,tempCanvas.height);
+    const dataUrl = tempCanvas.toDataURL('image/jpeg',0.9);
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `photo_${Date.now()}.jpg`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    log('📸 拍照完成，可保存到相册');
+};
+
+// 开发者模式添加模型
+if(isDev){
+    document.getElementById('devAddBtn').onclick = ()=>{
+        const url = document.getElementById('devModelURL').value.trim();
+        const code = document.getElementById('devCode').value.trim();
+        const name = document.getElementById('devName').value.trim();
+        if(url && code){
+            if(modelLibrary.find(m=>m.code===code)){
+                devLog('⚠️ 兑换码已存在');
+            } else {
+                modelLibrary.push({code,url,name});
+                devLog(`✅ 添加成功：${name} (${code})`);
+            }
+        } else devLog('❌ URL和兑换码不能为空');
+    };
+}
+
+// 渲染循环
+function animate(){
+    requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene,camera);
+}
+animate();
+
+window.addEventListener('resize',()=>{
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+});
+</script>
+</body>
+</html>
